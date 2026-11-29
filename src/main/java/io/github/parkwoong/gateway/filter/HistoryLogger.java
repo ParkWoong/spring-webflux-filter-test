@@ -2,6 +2,7 @@ package io.github.parkwoong.gateway.filter;
 
 import static io.github.parkwoong.gateway.properties.FilterProperties.ID;
 
+import io.github.parkwoong.gateway.benchmark.BenchmarkMetrics;
 import io.github.parkwoong.gateway.history.History;
 import io.github.parkwoong.gateway.history.HistoryRepository;
 
@@ -9,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.reactivestreams.Publisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -33,9 +35,21 @@ public class HistoryLogger implements WebFilter {
     private static final byte[] EMPTY_BYTES = {};
 
     private final HistoryRepository historyReposiroty;
+    private final BenchmarkMetrics benchmarkMetrics;
+
+    @Value("${benchmark.logging-mode:async}")
+    private String loggingMode;
+
+    @Value("${benchmark.db-delay-ms:0}")
+    private long dbDelayMs;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+
+        if ("off".equals(loggingMode)
+                || exchange.getRequest().getPath().value().startsWith("/benchmark/")) {
+            return chain.filter(exchange);
+        }
 
         final String globId = exchange.getAttribute(ID);
 
@@ -44,7 +58,7 @@ public class HistoryLogger implements WebFilter {
                         .globId(globId)
                         .uri(exchange.getRequest().getURI().toString())
                         .build();
-        return DataBufferUtils.join(exchange.getRequest().getBody())
+        Mono<Void> filtered = DataBufferUtils.join(exchange.getRequest().getBody())
                 .map(
                         databuffer -> {
                             final byte[] bytes = new byte[databuffer.readableByteCount()];
@@ -69,31 +83,50 @@ public class HistoryLogger implements WebFilter {
                                             .request(new RequestBodyDecorator(bytes, exchange))
                                             .response(new ResponseBodyDecorator(exchange))
                                             .build());
-                        })
-                .doFinally(
-                        onFinally ->
-                                Mono.fromRunnable(
-                                                () -> {
-                                                    final byte[] bytes =
-                                                            (byte[])
-                                                                    exchange.getAttributes()
-                                                                            .remove(RESPONSE);
+                        });
 
-                                                    history.setResponseHeaders("[redacted]");
-                                                    history.setResponseBody("[redacted]");
-                                                    history.setResponseStatus(
-                                                            String.valueOf(
-                                                                    exchange.getResponse()
-                                                                            .getRawStatusCode()));
+        if ("capture".equals(loggingMode)) {
+            return filtered;
+        }
 
-                                                    historyReposiroty.save(history);
+        Mono<Void> save =
+                Mono.fromRunnable(
+                                () -> {
+                                    benchmarkMetrics.submitted();
+                                    try {
+                                        if (dbDelayMs > 0) {
+                                            Thread.sleep(dbDelayMs);
+                                        }
+                                        exchange.getAttributes().remove(RESPONSE);
+                                        history.setResponseHeaders("[redacted]");
+                                        history.setResponseBody("[redacted]");
+                                        history.setResponseStatus(
+                                                String.valueOf(
+                                                        exchange.getResponse().getRawStatusCode()));
+                                        historyReposiroty.save(history);
+                                        benchmarkMetrics.saved();
+                                        log.info(
+                                                "=======[Response] status : {}=======",
+                                                history.getResponseStatus());
+                                    } catch (Exception error) {
+                                        benchmarkMetrics.failed();
+                                        throw new IllegalStateException("History save failed", error);
+                                    }
+                                })
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .then();
 
-                                                    log.info(
-                                                            "=======[Response] status : {}=======",
-                                                            history.getResponseStatus());
-                                                })
-                                        .subscribeOn(Schedulers.boundedElastic())
-                                        .subscribe());
+        if ("sync".equals(loggingMode)) {
+            return filtered.then(save);
+        }
+        if ("async".equals(loggingMode)) {
+            return filtered.doFinally(
+                    signal ->
+                            save.subscribe(
+                                    unused -> {},
+                                    error -> log.error("Asynchronous history save failed", error)));
+        }
+        return Mono.error(new IllegalArgumentException("Unknown benchmark.logging-mode: " + loggingMode));
     }
 
     public static class RequestBodyDecorator extends ServerHttpRequestDecorator {
