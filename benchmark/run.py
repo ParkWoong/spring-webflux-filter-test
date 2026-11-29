@@ -40,16 +40,16 @@ def get(path):
     return json.loads(data)
 
 
-def post(identifier, body):
+def post(transaction_id, body):
     conn = connection()
     start = time.perf_counter_ns()
     conn.request("POST", "/sample", body, {
-        "Content-Type": "text/plain; charset=utf-8", "glob_id": identifier,
+        "Content-Type": "text/plain; charset=utf-8", "transaction_id": transaction_id,
     })
     response = conn.getresponse()
     received = response.read()
     elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
-    return identifier, elapsed_ms, response.status, received == body
+    return transaction_id, elapsed_ms, response.status, received == body
 
 
 def percentile(values, n):
@@ -80,8 +80,8 @@ def execute(mode, delay_ms, size, requests, warmup, concurrency, repetition):
 
             body = b"x" * size
             with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
-                warmup_ids = [f"w-{uuid.uuid4().hex}" for _ in range(warmup)]
-                list(pool.map(lambda identifier: post(identifier, body), warmup_ids))
+                warmup_transaction_ids = [f"w-{uuid.uuid4().hex}" for _ in range(warmup)]
+                list(pool.map(lambda transaction_id: post(transaction_id, body), warmup_transaction_ids))
                 if mode in ("sync", "async"):
                     deadline = time.monotonic() + 20
                     while get("/benchmark/metrics")["saved"] < warmup:
@@ -89,9 +89,9 @@ def execute(mode, delay_ms, size, requests, warmup, concurrency, repetition):
                             raise RuntimeError("Warmup logs were not saved")
                         time.sleep(0.05)
 
-                ids = [f"t-{uuid.uuid4().hex}" for _ in range(requests)]
+                transaction_ids = [f"t-{uuid.uuid4().hex}" for _ in range(requests)]
                 start = time.perf_counter()
-                outcomes = list(pool.map(lambda identifier: post(identifier, body), ids))
+                outcomes = list(pool.map(lambda transaction_id: post(transaction_id, body), transaction_ids))
                 client_end = time.perf_counter()
                 snapshot = get("/benchmark/metrics")
 
@@ -103,7 +103,7 @@ def execute(mode, delay_ms, size, requests, warmup, concurrency, repetition):
                         time.sleep(0.05)
                         snapshot = get("/benchmark/metrics")
                 drain_end = time.perf_counter()
-                recorded_ids = set(get("/benchmark/ids")) if mode in ("sync", "async") else set()
+                recorded_transaction_ids = set(get("/benchmark/transaction-transaction_ids")) if mode in ("sync", "async") else set()
 
             latencies = [result[1] for result in outcomes]
             return {
@@ -117,7 +117,7 @@ def execute(mode, delay_ms, size, requests, warmup, concurrency, repetition):
                 "mean_ms": round(statistics.mean(latencies), 2),
                 "http_ok": sum(result[2] == 200 for result in outcomes),
                 "body_exact": sum(result[3] for result in outcomes),
-                "ids_matched": len(set(ids) & recorded_ids),
+                "transaction_ids_matched": len(set(transaction_ids) & recorded_transaction_ids),
                 "metrics": snapshot, "log": str(log),
             }
         finally:

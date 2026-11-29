@@ -32,7 +32,7 @@ public class History {
     private String partitionTime =
             LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS"));
 
-    @Id private String globId;
+    @Id private String transactionId;
 
     private String uri;
 

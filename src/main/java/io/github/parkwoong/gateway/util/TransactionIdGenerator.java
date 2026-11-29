@@ -6,7 +6,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class GlobIdGenerator {
+public class TransactionIdGenerator {
 
     private static final int KEY_LENGTH = 3;
     private static final int POSTFIX_LENGTH = 5;

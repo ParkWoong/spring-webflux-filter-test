@@ -1,6 +1,6 @@
 package io.github.parkwoong.gateway.filter;
 
-import static io.github.parkwoong.gateway.properties.FilterProperties.ID;
+import static io.github.parkwoong.gateway.properties.FilterProperties.TRANSACTION_ID;
 
 import io.github.parkwoong.gateway.benchmark.BenchmarkMetrics;
 import io.github.parkwoong.gateway.history.History;
@@ -51,11 +51,11 @@ public class HistoryLogger implements WebFilter {
             return chain.filter(exchange);
         }
 
-        final String globId = exchange.getAttribute(ID);
+        final String transactionId = exchange.getAttribute(TRANSACTION_ID);
 
         final History history =
                 History.builder()
-                        .globId(globId)
+                        .transactionId(transactionId)
                         .uri(exchange.getRequest().getURI().toString())
                         .build();
         Mono<Void> filtered = DataBufferUtils.join(exchange.getRequest().getBody())
@@ -74,7 +74,7 @@ public class HistoryLogger implements WebFilter {
                             history.setRequestType(exchange.getRequest().getMethod().toString());
                             history.setRequestBody("[redacted]");
 
-                            log.info("=======[Request] globId : {}=======", history.getGlobId());
+                            log.info("=======[Request] transaction_id : {}=======", history.getTransactionId());
                         })
                 .flatMap(
                         bytes -> {

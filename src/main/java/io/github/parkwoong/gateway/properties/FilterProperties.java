@@ -10,8 +10,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("filter")
 public class FilterProperties {
 
-    public static final String ID = "glob_id";
+    public static final String TRANSACTION_ID = "transaction_id";
     public static final String DATA = "data";
 
-    private String defaultGlobIdGenerationInfix;
+    private String defaultTransactionIdGenerationInfix;
 }

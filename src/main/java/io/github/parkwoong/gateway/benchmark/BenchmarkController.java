@@ -27,10 +27,10 @@ public class BenchmarkController {
         return result;
     }
 
-    @GetMapping("/benchmark/ids")
-    public List<String> ids() {
+    @GetMapping("/benchmark/transaction-ids")
+    public List<String> transactionIds() {
         return repository.findAll().stream()
-                .map(history -> history.getGlobId())
+                .map(history -> history.getTransactionId())
                 .collect(Collectors.toList());
     }
 }

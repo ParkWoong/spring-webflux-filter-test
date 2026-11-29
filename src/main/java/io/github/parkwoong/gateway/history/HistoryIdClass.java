@@ -13,6 +13,6 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 @NoArgsConstructor
 public class HistoryIdClass implements Serializable {
-    private String globId;
+    private String transactionId;
     private LocalDateTime requestTime;
 }

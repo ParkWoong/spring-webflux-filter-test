@@ -80,21 +80,21 @@ class WebFilterBenchmark {
                     double drainSeconds = (System.nanoTime() - drainStart) / 1_000_000_000.0;
 
                     List<Double> latencies = new ArrayList<>();
-                    Set<String> sentIds = new HashSet<>();
+                    Set<String> sentTransactionIds = new HashSet<>();
                     int exact = 0;
                     for (Result sample : samples) {
                         latencies.add(sample.ms);
-                        sentIds.add(sample.id);
+                        sentTransactionIds.add(sample.transactionId);
                         if (sample.exact) exact++;
                     }
                     latencies.sort(Double::compareTo);
-                    Set<String> recordedIds = new HashSet<>();
+                    Set<String> recordedTransactionIds = new HashSet<>();
                     final int[] status200 = {0};
                     repository.findAll().forEach(history -> {
-                        recordedIds.add(history.getGlobId());
+                        recordedTransactionIds.add(history.getTransactionId());
                         if ("200".equals(history.getResponseStatus())) status200[0]++;
                     });
-                    recordedIds.retainAll(sentIds);
+                    recordedTransactionIds.retainAll(sentTransactionIds);
 
                     Map<String, Object> result = new LinkedHashMap<>();
                     result.put("mode", mode);
@@ -108,7 +108,7 @@ class WebFilterBenchmark {
                     result.put("p95Ms", percentile(latencies, .95));
                     result.put("p99Ms", percentile(latencies, .99));
                     result.put("bodyExact", exact);
-                    result.put("idsMatched", recordedIds.size());
+                    result.put("transactionIdsMatched", recordedTransactionIds.size());
                     result.put("status200", status200[0]);
                     result.put("savedAtResponse", savedAtResponse);
                     result.put("savedAfterDrain", metrics.snapshot().get("saved") - beforeSaved);
@@ -118,7 +118,7 @@ class WebFilterBenchmark {
                     System.out.println("BENCHMARK " + new ObjectMapper().writeValueAsString(result));
                     assertEquals(requests, exact, "HTTP response body changed");
                     assertEquals(mode.equals("sync") || mode.equals("async") ? requests : 0,
-                            recordedIds.size(), "Stored Glob IDs do not match requests");
+                            recordedTransactionIds.size(), "Stored transaction IDs do not match requests");
                     assertEquals(0, metrics.snapshot().get("failed") - beforeFailed);
                 }
             }
@@ -136,13 +136,13 @@ class WebFilterBenchmark {
         List<Callable<Result>> jobs = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             jobs.add(() -> {
-                String id = "bench-" + UUID.randomUUID();
+                String transactionId = "bench-" + UUID.randomUUID();
                 long start = System.nanoTime();
                 byte[] received = client.post().uri("/sample")
-                        .header("glob_id", id).header("Content-Type", "text/plain")
+                        .header("transaction_id", transactionId).header("Content-Type", "text/plain")
                         .bodyValue(body).exchange().expectStatus().isOk()
                         .expectBody().returnResult().getResponseBody();
-                return new Result(id, (System.nanoTime() - start) / 1_000_000.0,
+                return new Result(transactionId, (System.nanoTime() - start) / 1_000_000.0,
                         Arrays.equals(body, received));
             });
         }
@@ -168,11 +168,11 @@ class WebFilterBenchmark {
     }
 
     private static class Result {
-        final String id;
+        final String transactionId;
         final double ms;
         final boolean exact;
-        Result(String id, double ms, boolean exact) {
-            this.id = id;
+        Result(String transactionId, double ms, boolean exact) {
+            this.transactionId = transactionId;
             this.ms = ms;
             this.exact = exact;
         }

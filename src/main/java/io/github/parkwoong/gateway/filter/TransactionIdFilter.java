@@ -1,7 +1,7 @@
 package io.github.parkwoong.gateway.filter;
 
-import static io.github.parkwoong.gateway.properties.FilterProperties.ID;
-import static io.github.parkwoong.gateway.util.GlobIdGenerator.generate;
+import static io.github.parkwoong.gateway.properties.FilterProperties.TRANSACTION_ID;
+import static io.github.parkwoong.gateway.util.TransactionIdGenerator.generate;
 
 import io.github.parkwoong.gateway.properties.FilterProperties;
 
@@ -20,21 +20,21 @@ import java.util.List;
 @Order(1)
 @Component
 @RequiredArgsConstructor
-public class RequestDecorator implements WebFilter {
+public class TransactionIdFilter implements WebFilter {
 
     private final FilterProperties filterProperties;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
 
-        final List<String> requestIdList = exchange.getRequest().getHeaders().get(ID);
+        final List<String> transactionIds = exchange.getRequest().getHeaders().get(TRANSACTION_ID);
 
-        final String globId =
-                (requestIdList == null || requestIdList.isEmpty())
-                        ? generate(filterProperties.getDefaultGlobIdGenerationInfix())
-                        : requestIdList.get(0);
+        final String transactionId =
+                (transactionIds == null || transactionIds.isEmpty())
+                        ? generate(filterProperties.getDefaultTransactionIdGenerationInfix())
+                        : transactionIds.get(0);
 
-        exchange.getAttributes().put(ID, globId);
+        exchange.getAttributes().put(TRANSACTION_ID, transactionId);
 
         return chain.filter(exchange);
     }
