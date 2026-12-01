@@ -19,6 +19,7 @@ src/main/java/io/github/parkwoong/gateway/properties/FilterProperties.java
 src/main/java/io/github/parkwoong/gateway/util/TransactionIdGenerator.java
 src/main/resources/application.properties
 src/test/java/io/github/parkwoong/gateway/TransactionIdFilterTest.java
+src/test/java/io/github/parkwoong/gateway/HistoryLoggerTest.java
 ```
 
 ### Code explanation
@@ -26,7 +27,10 @@ src/test/java/io/github/parkwoong/gateway/TransactionIdFilterTest.java
 TransactionIdFilter keeps the `transaction_id` request header or generates one when absent, then stores
 it in the exchange. HistoryLogger reads and replays the request
 body, wraps the response, and stores request metadata in H2. The sample handler returns the POST
-body. Stored headers and bodies are redacted.
+body. For the `/sample` text/plain API, H2 stores up to 1,024 characters of the real request and response
+body. It keeps only safe header values (Content-Type, Content-Length, Accept, transaction_id);
+other header values and non-sample bodies are redacted. Query strings are not stored.
+HistoryLoggerTest checks these saved values in H2.
 
 ### Run and test
 
@@ -81,13 +85,16 @@ src/main/java/io/github/parkwoong/gateway/properties/FilterProperties.java
 src/main/java/io/github/parkwoong/gateway/util/TransactionIdGenerator.java
 src/main/resources/application.properties
 src/test/java/io/github/parkwoong/gateway/TransactionIdFilterTest.java
+src/test/java/io/github/parkwoong/gateway/HistoryLoggerTest.java
 ```
 
 ### 코드 설명
 
 TransactionIdFilter가 `transaction_id` 요청 헤더를 유지하거나 없으면 생성하여 exchange에 넣는다. HistoryLogger가 요청 본문을 읽고 다시
-전달하며 응답을 감싼 뒤 요청 메타데이터를 H2에 저장한다. 샘플 핸들러는 POST 본문을 반환한다. 저장되는 헤더와
-본문은 가린다.
+전달하며 응답을 감싼 뒤 요청 메타데이터를 H2에 저장한다. 샘플 핸들러는 POST 본문을 반환한다.
+`/sample`의 text/plain 요청·응답 본문은 최대 1,024자까지 실제 값을 저장한다. 헤더는 Content-Type,
+Content-Length, Accept, transaction_id 값만 남기고 나머지 값은 가린다. 다른 경로의 본문과
+쿼리 문자열은 저장하지 않는다. HistoryLoggerTest가 H2에 저장된 값을 확인한다.
 
 ### 실행과 테스트
 

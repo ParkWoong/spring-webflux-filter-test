@@ -14,6 +14,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
 import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
 import org.springframework.stereotype.Component;
@@ -25,6 +27,10 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Locale;
+
 @Slf4j
 @Component
 @Order(2)
@@ -32,6 +38,8 @@ import reactor.core.scheduler.Schedulers;
 public class HistoryLogger implements WebFilter {
 
     private static final String RESPONSE = "response";
+    private static final String RESPONSE_TRUNCATED = "responseTruncated";
+    private static final int MAX_BODY_PREVIEW = 1024;
     private static final byte[] EMPTY_BYTES = {};
 
     private final HistoryRepository historyReposiroty;
@@ -56,7 +64,7 @@ public class HistoryLogger implements WebFilter {
         final History history =
                 History.builder()
                         .transactionId(transactionId)
-                        .uri(exchange.getRequest().getURI().toString())
+                        .uri(exchange.getRequest().getPath().value())
                         .build();
         Mono<Void> filtered = DataBufferUtils.join(exchange.getRequest().getBody())
                 .map(
@@ -70,9 +78,9 @@ public class HistoryLogger implements WebFilter {
                 .defaultIfEmpty(EMPTY_BYTES)
                 .doOnNext(
                         dataBytes -> {
-                            history.setRequestHeaders("[redacted]");
+                            history.setRequestHeaders(safeHeaders(exchange.getRequest().getHeaders()));
                             history.setRequestType(exchange.getRequest().getMethod().toString());
-                            history.setRequestBody("[redacted]");
+                            history.setRequestBody(safeBody(exchange, exchange.getRequest().getHeaders().getContentType(), dataBytes, false));
 
                             log.info("=======[Request] transaction_id : {}=======", history.getTransactionId());
                         })
@@ -97,9 +105,10 @@ public class HistoryLogger implements WebFilter {
                                         if (dbDelayMs > 0) {
                                             Thread.sleep(dbDelayMs);
                                         }
-                                        exchange.getAttributes().remove(RESPONSE);
-                                        history.setResponseHeaders("[redacted]");
-                                        history.setResponseBody("[redacted]");
+                                        byte[] responseBytes = exchange.getAttribute(RESPONSE);
+                                        boolean truncated = Boolean.TRUE.equals(exchange.getAttribute(RESPONSE_TRUNCATED));
+                                        history.setResponseHeaders(safeHeaders(exchange.getResponse().getHeaders()));
+                                        history.setResponseBody(safeBody(exchange, exchange.getResponse().getHeaders().getContentType(), responseBytes, truncated));
                                         history.setResponseStatus(
                                                 String.valueOf(
                                                         exchange.getResponse().getRawStatusCode()));
@@ -127,6 +136,40 @@ public class HistoryLogger implements WebFilter {
                                     error -> log.error("Asynchronous history save failed", error)));
         }
         return Mono.error(new IllegalArgumentException("Unknown benchmark.logging-mode: " + loggingMode));
+    }
+
+    private static String safeHeaders(HttpHeaders headers) {
+        StringBuilder result = new StringBuilder();
+        headers.forEach((name, values) -> {
+            if (result.length() > 0) result.append('\n');
+            String key = name.toLowerCase(Locale.ROOT);
+            boolean visible = key.equals("content-type") || key.equals("content-length")
+                    || key.equals("accept") || key.equals("transaction_id");
+            result.append(name).append(": ")
+                    .append(visible ? String.join(", ", values) : "[redacted]");
+        });
+        return result.toString();
+    }
+
+    private static String safeBody(ServerWebExchange exchange, MediaType type, byte[] bytes, boolean truncated) {
+        if (!"/sample".equals(exchange.getRequest().getPath().value())
+                || type == null || !MediaType.TEXT_PLAIN.isCompatibleWith(type)) return "[redacted]";
+        if (bytes == null || bytes.length == 0) return "";
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        return text.length() > MAX_BODY_PREVIEW
+                ? text.substring(0, MAX_BODY_PREVIEW) + "...[truncated]"
+                : text + (truncated ? "...[truncated]" : "");
+    }
+
+    private static void captureResponse(ServerWebExchange exchange, byte[] chunk) {
+        byte[] previous = exchange.getAttribute(RESPONSE);
+        if (previous == null) previous = EMPTY_BYTES;
+        int copied = Math.min(chunk.length, Math.max(0, MAX_BODY_PREVIEW - previous.length));
+        if (copied < chunk.length) exchange.getAttributes().put(RESPONSE_TRUNCATED, true);
+        if (copied == 0) return;
+        byte[] combined = Arrays.copyOf(previous, previous.length + copied);
+        System.arraycopy(chunk, 0, combined, previous.length, copied);
+        exchange.getAttributes().put(RESPONSE, combined);
     }
 
     public static class RequestBodyDecorator extends ServerHttpRequestDecorator {
@@ -158,54 +201,13 @@ public class HistoryLogger implements WebFilter {
         }
 
         @Override
-        public Mono<Void> writeWith(
-                Publisher<? extends DataBuffer>
-                        body) { // ServerHttpResponseDecorator가 writeWith을 읽어오기 전에 데이터 핸들링을 해준다.
-            if (body instanceof Mono) {
-                final Mono<? extends DataBuffer> mono =
-                        body == null ? null : (Mono<? extends DataBuffer>) body;
-
-                return super.writeWith(
-                                mono.map(
-                                        databuffer -> {
-                                            final byte[] bytes =
-                                                    new byte[databuffer.readableByteCount()];
-
-                                            DataBufferUtils.release(databuffer.read(bytes));
-                                            exchange.getAttributes().put(RESPONSE, bytes);
-
-                                            return exchange.getResponse()
-                                                    .bufferFactory()
-                                                    .wrap(bytes);
-                                        }))
-                        .onErrorResume(
-                                e -> {
-                                    e.printStackTrace();
-                                    return Mono.empty();
-                                });
-            } else if (body instanceof Flux) {
-                final Flux<? extends DataBuffer> flux = (Flux<? extends DataBuffer>) body;
-
-                return super.writeWith(
-                                flux.map(
-                                        databuffer -> {
-                                            final byte[] bytes =
-                                                    new byte[databuffer.readableByteCount()];
-
-                                            DataBufferUtils.release(databuffer.read(bytes));
-                                            exchange.getAttributes().put(RESPONSE, bytes);
-
-                                            return exchange.getResponse()
-                                                    .bufferFactory()
-                                                    .wrap(bytes);
-                                        }))
-                        .onErrorResume(
-                                e -> {
-                                    e.printStackTrace();
-                                    return Mono.empty();
-                                });
-            }
-            return super.writeWith(body);
+        public Mono<Void> writeWith(Publisher<? extends DataBuffer> body) {
+            return super.writeWith(Flux.from(body).map(dataBuffer -> {
+                byte[] bytes = new byte[dataBuffer.readableByteCount()];
+                DataBufferUtils.release(dataBuffer.read(bytes));
+                captureResponse(exchange, bytes);
+                return exchange.getResponse().bufferFactory().wrap(bytes);
+            }));
         }
     }
 }
